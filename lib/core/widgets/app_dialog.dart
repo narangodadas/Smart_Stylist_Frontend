@@ -57,7 +57,7 @@ class AppDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final color = isError ? AppColors.error : AppColors.primary;
+    final color = isError ? AppColors.error : AppColors.notification;
     final bg = isDark ? AppColors.darkSurface : AppColors.surface;
 
     return Dialog(

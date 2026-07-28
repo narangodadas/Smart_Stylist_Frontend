@@ -7,12 +7,20 @@ import 'package:permission_handler/permission_handler.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/widgets/custom_button.dart';
 import '../../../core/widgets/app_dialog.dart';
+import '../../../core/widgets/app_snackbar.dart';
 import '../services/profile_service.dart';
 import '../models/profile_model.dart';
 import '../../auth/screens/login_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
-  const ProfileScreen({super.key});
+  final bool showBackButton;
+  final VoidCallback? onProfileUpdated;
+
+  const ProfileScreen({
+    super.key,
+    this.showBackButton = true,
+    this.onProfileUpdated,
+  });
 
   @override
   State<ProfileScreen> createState() => _ProfileScreenState();
@@ -119,15 +127,92 @@ class _ProfileScreenState extends State<ProfileScreen>
     return false;
   }
 
-  // Request gallery/storage permission
+  // Request gallery/storage permission with rationale dialog
   Future<bool> _requestGalleryPermission() async {
     if (Theme.of(context).platform == TargetPlatform.iOS) {
-      final status = await Permission.photos.request();
-      return status.isGranted;
-    } else {
-      final status = await Permission.storage.request();
-      return status.isGranted;
+      return _requestPhotosPermission(Permission.photos);
     }
+    return _requestPhotosPermission(Permission.photos, androidFallback: Permission.storage);
+  }
+
+  Future<bool> _requestPhotosPermission(
+    Permission permission, {
+    Permission? androidFallback,
+  }) async {
+    var status = await permission.status;
+    if (status.isGranted || status.isLimited) return true;
+
+    if (status.isPermanentlyDenied) {
+      _showGalleryPermissionDialog();
+      return false;
+    }
+
+    final shouldRequest = await _showGalleryPermissionRationale();
+    if (!shouldRequest) return false;
+
+    status = await permission.request();
+    if (status.isGranted || status.isLimited) return true;
+
+    if (androidFallback != null) {
+      final fallbackStatus = await androidFallback.request();
+      if (fallbackStatus.isGranted) return true;
+      status = fallbackStatus;
+    }
+
+    if (status.isPermanentlyDenied) {
+      _showGalleryPermissionDialog();
+    } else {
+      _showTopSnack('Gallery permission denied', isError: true);
+    }
+    return false;
+  }
+
+  Future<bool> _showGalleryPermissionRationale() async {
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Gallery Permission'),
+        content: const Text(
+          'SmartStylist needs access to your photo gallery so you can choose a profile picture.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Allow'),
+          ),
+        ],
+      ),
+    );
+    return result ?? false;
+  }
+
+  void _showGalleryPermissionDialog() {
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Permission Required'),
+        content: const Text(
+          'Gallery permission is required to choose a profile picture. Please enable it from app settings.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () {
+              Navigator.pop(context);
+              openAppSettings();
+            },
+            child: const Text('Open Settings'),
+          ),
+        ],
+      ),
+    );
   }
 
   // Show permission dialog for permanently denied permissions
@@ -268,6 +353,7 @@ class _ProfileScreenState extends State<ProfileScreen>
             _showTopSnack('Profile photo updated');
           }
         });
+        widget.onProfileUpdated?.call();
       }
     } catch (e) {
       _showTopSnack('Error uploading image: $e', isError: true);
@@ -396,6 +482,7 @@ class _ProfileScreenState extends State<ProfileScreen>
       );
       await _profileService.updateProfile(updatedProfile);
       setState(() => _profile = updatedProfile);
+      widget.onProfileUpdated?.call();
       _showTopSnack('Profile updated successfully');
     } catch (e) {
       _showTopSnack('Error updating profile: $e', isError: true);
@@ -429,29 +516,7 @@ class _ProfileScreenState extends State<ProfileScreen>
 
 // Updated snackbar to show at TOP of screen
   void _showTopSnack(String msg, {bool isError = false}) {
-    if (!mounted) return;
-
-    // Clear any existing snackbars
-    ScaffoldMessenger.of(context).clearSnackBars();
-
-    // Create a custom SnackBar with top position
-    final snackBar = SnackBar(
-      content: Text(msg),
-      backgroundColor: isError ? AppColors.error : AppColors.primary,
-      behavior: SnackBarBehavior.floating,
-      margin: EdgeInsets.only(
-        top: MediaQuery.of(context).padding.top + 16, // Position below status bar
-        left: 16,
-        right: 16,
-        bottom: 0, // No bottom margin
-      ),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      duration: const Duration(seconds: 2),
-      elevation: 4,
-    );
-
-    ScaffoldMessenger.of(context).showSnackBar(snackBar);
+    AppSnackbar.show(context, msg, isError: isError, atTop: true);
   }
 
   @override
@@ -473,7 +538,8 @@ class _ProfileScreenState extends State<ProfileScreen>
       appBar: AppBar(
         backgroundColor: isDark ? AppColors.darkBackground : AppColors.background,
         elevation: 0,
-        leading: IconButton(
+        leading: widget.showBackButton
+            ? IconButton(
           icon: Container(
             width: 36, height: 36,
             decoration: BoxDecoration(
@@ -486,9 +552,10 @@ class _ProfileScreenState extends State<ProfileScreen>
           ),
           onPressed: () => Navigator.pop(context),
           style: IconButton.styleFrom(padding: EdgeInsets.zero),
-        ),
+        )
+            : null,
         title: Text(
-          'Profile',
+          'Settings',
           style: TextStyle(
             fontSize: 20, fontWeight: FontWeight.w700,
             color: isDark ? AppColors.darkTextPrimary : AppColors.textPrimary,
@@ -818,7 +885,7 @@ class _ProfileScreenState extends State<ProfileScreen>
                 isLoading: _isSaving,
               ),
 
-              const SizedBox(height: 40),
+              SizedBox(height: widget.showBackButton ? 40 : 120),
             ],
           ),
         ),

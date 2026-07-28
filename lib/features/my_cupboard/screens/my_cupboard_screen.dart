@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../../../core/constants/app_colors.dart';
+import '../../../../core/widgets/app_snackbar.dart';
 import '../../../../core/services/local_auth_service.dart';
 import '../services/cupboard_service.dart';
 import '../services/default_items_service.dart';
@@ -11,7 +12,9 @@ import 'category_items_screen.dart';
 import 'item_details_screen.dart';
 
 class MyCupboardScreen extends StatefulWidget {
-  const MyCupboardScreen({super.key});
+  final bool showBackButton;
+
+  const MyCupboardScreen({super.key, this.showBackButton = true});
 
   @override
   State<MyCupboardScreen> createState() => _MyCupboardScreenState();
@@ -231,15 +234,7 @@ class _MyCupboardScreenState extends State<MyCupboardScreen>
   }
 
   void _showSnack(String msg, {bool isError = false}) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).clearSnackBars();
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(msg),
-      backgroundColor: isError ? AppColors.error : AppColors.primary,
-      behavior: SnackBarBehavior.floating,
-      margin: const EdgeInsets.all(12),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-    ));
+    AppSnackbar.show(context, msg, isError: isError);
   }
 
   void _showAddOptions() {
@@ -322,7 +317,8 @@ class _MyCupboardScreenState extends State<MyCupboardScreen>
       appBar: AppBar(
         backgroundColor: isDark ? AppColors.darkBackground : AppColors.background,
         elevation: 0,
-        leading: IconButton(
+        leading: widget.showBackButton
+            ? IconButton(
           icon: Container(
             width: 36,
             height: 36,
@@ -336,7 +332,8 @@ class _MyCupboardScreenState extends State<MyCupboardScreen>
           ),
           onPressed: () => Navigator.pop(context),
           style: IconButton.styleFrom(padding: EdgeInsets.zero),
-        ),
+        )
+            : null,
         title: Text(
           'My Wardrobe',
           style: TextStyle(
@@ -347,13 +344,6 @@ class _MyCupboardScreenState extends State<MyCupboardScreen>
           ),
         ),
         actions: [
-          if (user != null)
-            IconButton(
-              icon: Icon(Icons.refresh_rounded,
-                  color: AppColors.primary, size: 22),
-              onPressed: _refreshCounts,
-              tooltip: 'Refresh',
-            ),
           if (user != null && kDebugMode)
             IconButton(
               icon: Icon(Icons.restore_rounded,
@@ -363,16 +353,20 @@ class _MyCupboardScreenState extends State<MyCupboardScreen>
         ],
       ),
       floatingActionButton: (user != null && !_isInitializing && !_isLoadingDefaults)
-          ? FloatingActionButton.extended(
-        onPressed: isLoading ? null : _showAddOptions,
-        backgroundColor: AppColors.primary,
-        icon: const Icon(Icons.add_rounded, color: Colors.white),
-        label: const Text(
-          'Add Item',
-          style: TextStyle(
-              color: Colors.white, fontWeight: FontWeight.w600),
+          ? Padding(
+        // Lifts the FAB up by 80 pixels if it's inside the main bottom nav (showBackButton = false)
+        padding: EdgeInsets.only(bottom: widget.showBackButton ? 0.0 : 80.0),
+        child: FloatingActionButton.extended(
+          onPressed: isLoading ? null : _showAddOptions,
+          backgroundColor: AppColors.primary,
+          icon: const Icon(Icons.add_rounded, color: Colors.white),
+          label: const Text(
+            'Add',
+            style: TextStyle(
+                color: Colors.white, fontWeight: FontWeight.w600),
+          ),
+          elevation: 0,
         ),
-        elevation: 0,
       )
           : null,
       body: SafeArea(
@@ -457,7 +451,10 @@ class _MyCupboardScreenState extends State<MyCupboardScreen>
                         onRefresh: _refreshCounts,
                         color: AppColors.primary,
                         child: GridView.builder(
-                          padding: const EdgeInsets.only(top: 12, bottom: 100),
+                          padding: EdgeInsets.only(
+                            top: 12,
+                            bottom: widget.showBackButton ? 100 : 120,
+                          ),
                           gridDelegate:
                           const SliverGridDelegateWithFixedCrossAxisCount(
                             crossAxisCount: 2,

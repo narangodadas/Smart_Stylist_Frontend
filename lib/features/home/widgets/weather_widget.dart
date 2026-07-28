@@ -3,7 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:geolocator/geolocator.dart';
-import '../../../../core/constants/app_colors.dart';
+import '../../../core/constants/app_colors.dart';
+import '../../../core/widgets/app_snackbar.dart';
 import '../models/weather_model.dart';
 import '../services/weather_service.dart';
 
@@ -15,7 +16,7 @@ class WeatherWidget extends StatefulWidget {
 }
 
 class _WeatherWidgetState extends State<WeatherWidget>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   final WeatherService _weatherService = WeatherService();
   WeatherModel? _weather;
   bool _isLoading = true;
@@ -42,6 +43,8 @@ class _WeatherWidgetState extends State<WeatherWidget>
       curve: Curves.easeInOut,
     );
 
+    WidgetsBinding.instance.addObserver(this);
+
     // ✅ Defer context-dependent work to post-frame
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _checkAndLoadWeather();
@@ -51,9 +54,43 @@ class _WeatherWidgetState extends State<WeatherWidget>
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _autoRefreshTimer?.cancel();
     _shimmerController.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _handleAppResumed();
+    }
+  }
+
+  Future<void> _handleAppResumed() async {
+    if (!_isDialogShowing || !mounted) return;
+
+    final enabled = await _weatherService.isLocationServiceEnabled();
+    if (!enabled) return;
+
+    if (await _isLocationPermissionGranted()) {
+      _dismissPermissionDialog();
+      await _loadWeather();
+    }
+  }
+
+  void _dismissPermissionDialog() {
+    if (!mounted) return;
+    if (Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+    }
+    _isDialogShowing = false;
+  }
+
+  Future<bool> _isLocationPermissionGranted() async {
+    final permission = await _weatherService.checkPermission();
+    return permission == LocationPermission.always ||
+        permission == LocationPermission.whileInUse;
   }
 
   void _startAutoRefreshTimer() {
@@ -119,14 +156,19 @@ class _WeatherWidgetState extends State<WeatherWidget>
           confirmLabel: 'Allow',
           onConfirm: () async {
             final granted = await _weatherService.requestPermission();
-            if (granted == LocationPermission.always ||
-                granted == LocationPermission.whileInUse) {
+            if (await _isLocationPermissionGranted()) {
+              _dismissPermissionDialog();
               await _loadWeather();
+            } else if (granted == LocationPermission.deniedForever) {
+              _dismissPermissionDialog();
+              await _fallbackToCached('Location permission required');
             } else {
+              _dismissPermissionDialog();
               await _fallbackToCached('Location permission required');
             }
           },
         );
+        return;
       } else if (permission == LocationPermission.deniedForever) {
         await _showLocationDialog(
           icon: Icons.settings_outlined,
@@ -137,10 +179,14 @@ class _WeatherWidgetState extends State<WeatherWidget>
           confirmLabel: 'Open Settings',
           onConfirm: () async {
             await Geolocator.openAppSettings();
-            Future.delayed(
-                const Duration(milliseconds: 500), _checkAndLoadWeather);
           },
         );
+        if (await _isLocationPermissionGranted()) {
+          _dismissPermissionDialog();
+          await _loadWeather();
+        } else {
+          await _fallbackToCached(null);
+        }
       } else {
         await _loadWeather();
       }
@@ -259,16 +305,7 @@ class _WeatherWidgetState extends State<WeatherWidget>
   }
 
   void _showSnack(String msg, {bool isWarning = false}) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).clearSnackBars();
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(msg, style: const TextStyle(fontSize: 12)),
-      backgroundColor: isWarning ? AppColors.gold : AppColors.primary,
-      duration: Duration(seconds: isWarning ? 4 : 2),
-      behavior: SnackBarBehavior.floating,
-      margin: const EdgeInsets.all(12),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-    ));
+    AppSnackbar.show(context, msg, isWarning: isWarning);
   }
 
   // ── Weather theming ─────────────────────────────────────────────────────────
@@ -907,9 +944,8 @@ class _WeatherPermissionDialog extends StatelessWidget {
                 const SizedBox(width: 12),
                 Expanded(
                   child: GestureDetector(
-                    onTap: () {
-                      Navigator.of(context).pop();
-                      onConfirm();
+                    onTap: () async {
+                      await onConfirm();
                     },
                     child: Container(
                       height: 48,

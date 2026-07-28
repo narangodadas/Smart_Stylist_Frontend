@@ -7,6 +7,7 @@ import 'dart:convert';
 
 import '../models/shop_model.dart';
 import '../../../core/constants/app_colors.dart';
+import '../../../core/widgets/app_snackbar.dart';
 import '../services/location_service.dart';
 import 'shop_details_screen.dart';
 
@@ -93,7 +94,8 @@ class _NearestShopsScreenState extends State<NearestShopsScreen>
                     color: AppColors.primary, strokeWidth: 2.5),
                 const SizedBox(height: 16),
                 Text(
-                  'Getting your location...',
+                  'Finding your location...\nThis may take a moment',
+                  textAlign: TextAlign.center,
                   style: TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.w500,
@@ -180,7 +182,11 @@ class _NearestShopsScreenState extends State<NearestShopsScreen>
     } catch (e) {
       _dismissLoadingDialog();
       if (mounted) {
-        _showErrorDialog('Location Error', e.toString());
+        final raw = e.toString().replaceFirst('Exception: ', '');
+        final message = raw.contains('TimeoutException')
+            ? 'Location took too long. Enable GPS, move to an open area, and tap Retry.'
+            : raw;
+        _showErrorDialog('Location Error', message);
         setState(() => _isLoading = false);
       }
     }
@@ -452,15 +458,7 @@ class _NearestShopsScreenState extends State<NearestShopsScreen>
   }
 
   void _showSnack(String msg, {bool isError = false}) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).clearSnackBars();
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(msg),
-      backgroundColor: isError ? AppColors.error : AppColors.primary,
-      behavior: SnackBarBehavior.floating,
-      margin: const EdgeInsets.all(12),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-    ));
+    AppSnackbar.show(context, msg, isError: isError);
   }
 
   // ── Build ───────────────────────────────────────────────────────────────────

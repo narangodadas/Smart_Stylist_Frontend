@@ -15,23 +15,48 @@ import '../../../core/models/local_user.dart';
 
 class HomeScreen extends StatefulWidget {
   final LocalUser user;
-  const HomeScreen({super.key, required this.user});
+  final ValueChanged<int>? onNavigateToTab;
+  final int refreshToken;
+
+  const HomeScreen({
+    super.key,
+    required this.user,
+    this.onNavigateToTab,
+    this.refreshToken = 0,
+  });
 
   @override
-  State<HomeScreen> createState() => _HomeScreenState();
+  State<HomeScreen> createState() => HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateMixin {
-  int _currentIndex = 0;
-
+class HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateMixin {
   ProfileModel? _profile;
   bool _profileLoading = true;
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
+  void initState() {
+    super.initState();
+    _fadeController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 600),
+    );
+    _fadeAnim = CurvedAnimation(parent: _fadeController, curve: Curves.easeOut);
+    _fadeController.forward();
     _loadProfile();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _maybeShowProfileDialog(context);
+    });
   }
+
+  @override
+  void didUpdateWidget(HomeScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.refreshToken != oldWidget.refreshToken) {
+      _loadProfile();
+    }
+  }
+
+  void refreshProfile() => _loadProfile();
 
   Future<void> _loadProfile() async {
     setState(() => _profileLoading = true);
@@ -52,25 +77,23 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
   late final AnimationController _fadeController;
   late final Animation<double> _fadeAnim;
 
-  final List<_NavItem> _navItems = const [
-    _NavItem(icon: Icons.home_outlined, activeIcon: Icons.home_rounded, label: 'Home'),
-    _NavItem(icon: Icons.checkroom_outlined, activeIcon: Icons.checkroom_rounded, label: 'Outfit'),
-    _NavItem(icon: Icons.inventory_2_outlined, activeIcon: Icons.inventory_2_rounded, label: 'Wardrobe'),
-    _NavItem(icon: Icons.person_outline_rounded, activeIcon: Icons.person_rounded, label: 'Profile'),
-  ];
+  String _displayName() {
+    final profileName = _profile?.fullName.trim();
+    if (profileName != null && profileName.isNotEmpty) return profileName;
+    final userName = widget.user.fullName.trim();
+    if (userName.isNotEmpty) return userName;
+    return 'there';
+  }
 
-  @override
-  void initState() {
-    super.initState();
-    _fadeController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 600),
-    );
-    _fadeAnim = CurvedAnimation(parent: _fadeController, curve: Curves.easeOut);
-    _fadeController.forward();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _maybeShowProfileDialog(context);
-    });
+  void _goToSettings() {
+    if (widget.onNavigateToTab != null) {
+      widget.onNavigateToTab!(3);
+    } else {
+      Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const ProfileScreen()),
+      ).then((_) => _loadProfile());
+    }
   }
 
   Future<void> _maybeShowProfileDialog(BuildContext context) async {
@@ -119,15 +142,8 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
 
       // If user chose to set up now, navigate to profile screen
       if (result == true && mounted) {
-        final profileUpdated = await Navigator.push(
-            context,
-            MaterialPageRoute(builder: (_) => const ProfileScreen())
-        );
-
-        // Refresh profile after returning from profile screen
-        if (profileUpdated == true || profileUpdated == null) {
-          await _loadProfile();
-        }
+        _goToSettings();
+        await _loadProfile();
       }
 
       // Mark dialog as shown for THIS user
@@ -154,25 +170,6 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     super.dispose();
   }
 
-  void _navigateToScreen(int index) {
-    if (index == 0) return;
-    Widget screen;
-    switch (index) {
-      case 1: screen = const GenerateOutfitScreen(); break;
-      case 2: screen = const MyCupboardScreen(); break;
-      case 3: screen = const ProfileScreen(); break;
-      default: return;
-    }
-    Navigator.push(context, MaterialPageRoute(builder: (_) => screen))
-        .then((_) {
-      setState(() => _currentIndex = 0);
-      // Refresh profile when returning from ProfileScreen
-      if (index == 3) {
-        _loadProfile();
-      }
-    });
-  }
-
   String _greeting() {
     final h = DateTime.now().hour;
     if (h < 12) return 'morning';
@@ -186,16 +183,6 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
 
     return Scaffold(
       backgroundColor: isDark ? AppColors.darkBackground : AppColors.background,
-      extendBody: true,
-      bottomNavigationBar: _PremiumNavBar(
-        currentIndex: _currentIndex,
-        items: _navItems,
-        isDark: isDark,
-        onTap: (index) {
-          setState(() => _currentIndex = index);
-          _navigateToScreen(index);
-        },
-      ),
       body: SafeArea(
         bottom: false,
         child: FadeTransition(
@@ -251,7 +238,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                             ),
                             const SizedBox(height: 1),
                             Text(
-                              'SmartStylist',
+                              _displayName(),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
@@ -282,14 +269,8 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                         _ProfileReminderBanner(
                           isDark: isDark,
                           onTap: () async {
-                            final profileUpdated = await Navigator.push(
-                                context,
-                                MaterialPageRoute(builder: (_) => const ProfileScreen())
-                            );
-                            // Refresh profile after returning from profile screen
-                            if (profileUpdated == true || profileUpdated == null) {
-                              await _loadProfile();
-                            }
+                            _goToSettings();
+                            await _loadProfile();
                           },
                         )
                       else
@@ -333,8 +314,14 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                           icon: Icons.checkroom_rounded,
                           gradient: AppColors.primaryGradient,
                           isDark: isDark,
-                          onTap: () => Navigator.push(context,
-                              MaterialPageRoute(builder: (_) => const GenerateOutfitScreen())),
+                          onTap: () {
+                            if (widget.onNavigateToTab != null) {
+                              widget.onNavigateToTab!(1);
+                            } else {
+                              Navigator.push(context,
+                                  MaterialPageRoute(builder: (_) => const GenerateOutfitScreen()));
+                            }
+                          },
                         ),
                         _FeatureCard(
                           title: 'My Wardrobe',
@@ -344,8 +331,14 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                             colors: [Color(0xFF3DA3A0), Color(0xFF2E7D7A)],
                           ),
                           isDark: isDark,
-                          onTap: () => Navigator.push(context,
-                              MaterialPageRoute(builder: (_) => const MyCupboardScreen())),
+                          onTap: () {
+                            if (widget.onNavigateToTab != null) {
+                              widget.onNavigateToTab!(2);
+                            } else {
+                              Navigator.push(context,
+                                  MaterialPageRoute(builder: (_) => const MyCupboardScreen()));
+                            }
+                          },
                         ),
                         _FeatureCard(
                           title: 'Nearby Shops',
@@ -359,22 +352,14 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                               MaterialPageRoute(builder: (_) => const NearestShopsScreen())),
                         ),
                         _FeatureCard(
-                          title: 'Profile',
+                          title: 'Settings',
                           subtitle: 'Manage your style',
-                          icon: Icons.person_rounded,
+                          icon: Icons.settings_rounded,
                           gradient: LinearGradient(
                             colors: [AppColors.primaryDark, AppColors.primary],
                           ),
                           isDark: isDark,
-                          onTap: () async {
-                            final profileUpdated = await Navigator.push(
-                                context,
-                                MaterialPageRoute(builder: (_) => const ProfileScreen())
-                            );
-                            if (profileUpdated == true || profileUpdated == null) {
-                              await _loadProfile();
-                            }
-                          },
+                          onTap: _goToSettings,
                         ),
                       ],
                     ),
@@ -386,95 +371,6 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
             ],
           ),
         ),
-      ),
-    );
-  }
-}
-
-// ── Premium Nav Bar ────────────────────────────────────────────────────────────
-class _NavItem {
-  final IconData icon;
-  final IconData activeIcon;
-  final String label;
-  const _NavItem({required this.icon, required this.activeIcon, required this.label});
-}
-
-class _PremiumNavBar extends StatelessWidget {
-  final int currentIndex;
-  final List<_NavItem> items;
-  final ValueChanged<int> onTap;
-  final bool isDark;
-
-  const _PremiumNavBar({
-    required this.currentIndex,
-    required this.items,
-    required this.onTap,
-    required this.isDark,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.fromLTRB(16, 0, 16, 20),
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
-      decoration: BoxDecoration(
-        color: isDark ? AppColors.darkSurface : AppColors.surface,
-        borderRadius: BorderRadius.circular(28),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(isDark ? 0.4 : 0.12),
-            blurRadius: 32,
-            offset: const Offset(0, 8),
-          ),
-        ],
-        border: Border.all(
-          color: isDark ? AppColors.darkBorder : AppColors.border,
-          width: 1,
-        ),
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceAround,
-        children: List.generate(items.length, (i) {
-          final selected = currentIndex == i;
-          return GestureDetector(
-            onTap: () => onTap(i),
-            behavior: HitTestBehavior.opaque,
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 250),
-              curve: Curves.easeOut,
-              padding: EdgeInsets.symmetric(
-                horizontal: selected ? 16 : 10,
-                vertical: 8,
-              ),
-              decoration: BoxDecoration(
-                gradient: selected ? AppColors.primaryGradient : null,
-                borderRadius: BorderRadius.circular(20),
-              ),
-              child: Row(
-                children: [
-                  Icon(
-                    selected ? items[i].activeIcon : items[i].icon,
-                    size: 22,
-                    color: selected
-                        ? Colors.white
-                        : (isDark ? AppColors.darkTextSecondary : AppColors.textSecondary),
-                  ),
-                  if (selected) ...[
-                    const SizedBox(width: 6),
-                    Text(
-                      items[i].label,
-                      style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: Colors.white,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          );
-        }),
       ),
     );
   }
@@ -817,7 +713,7 @@ class _ProfileSetupDialog extends StatelessWidget {
                 child: Column(
                   children: [
                     const Text(
-                      'Set Up Your Profile',
+                      'Set Up Your Settings',
                       style: TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.w700,
@@ -826,7 +722,7 @@ class _ProfileSetupDialog extends StatelessWidget {
                     ),
                     const SizedBox(height: 12),
                     Text(
-                      'For the best experience, please complete your profile setup. This helps us personalize your outfit recommendations!',
+                      'For the best experience, please complete your settings. This helps us personalize your outfit recommendations!',
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         fontSize: 13,

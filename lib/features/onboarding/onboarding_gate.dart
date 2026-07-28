@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/models/local_user.dart';
-import '../../features/home/screens/home_screen.dart';
+import '../../features/home/screens/main_shell_screen.dart';
 import 'onboarding_screens.dart';
 
 class OnboardingGate extends StatefulWidget {
@@ -79,7 +79,7 @@ class _OnboardingGateState extends State<OnboardingGate> {
         },
       );
     }
-    debugPrint('🏠 Navigating to HomeScreen for user: ${widget.user.email}');
-    return HomeScreen(user: widget.user);
+    debugPrint('🏠 Navigating to MainShellScreen for user: ${widget.user.email}');
+    return MainShellScreen(user: widget.user);
   }
 }

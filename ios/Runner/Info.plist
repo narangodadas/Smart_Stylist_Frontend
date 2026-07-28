@@ -45,5 +45,11 @@
 	<true/>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>SmartStylist needs camera access so you can take profile and wardrobe photos.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>SmartStylist needs photo library access so you can choose a profile picture from your gallery.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>SmartStylist uses your location to show local weather and nearby shops.</string>
 </dict>
 </plist>

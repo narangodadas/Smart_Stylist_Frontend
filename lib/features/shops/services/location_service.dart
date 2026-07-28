@@ -1,40 +1,76 @@
 import 'package:geolocator/geolocator.dart';
 
 class LocationService {
+  static const Duration _freshPositionMaxAge = Duration(minutes: 5);
+
   static Future<Position> getCurrentLocation() async {
-    bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
+    final serviceEnabled = await Geolocator.isLocationServiceEnabled();
     if (!serviceEnabled) {
-      throw Exception('Location services are disabled. Please enable location services.');
+      throw Exception(
+        'Location services are disabled. Please enable location services.',
+      );
     }
 
     LocationPermission permission = await Geolocator.checkPermission();
     if (permission == LocationPermission.denied) {
       permission = await Geolocator.requestPermission();
       if (permission == LocationPermission.denied) {
-        throw Exception('Location permission is required to find nearby shops.');
+        throw Exception(
+          'Location permission is required to find nearby shops.',
+        );
       }
     }
 
     if (permission == LocationPermission.deniedForever) {
-      throw Exception('Location permission is permanently denied. Please enable it from settings.');
+      throw Exception(
+        'Location permission is permanently denied. Please enable it from settings.',
+      );
     }
 
-    try {
-      return await Geolocator.getCurrentPosition(
-        desiredAccuracy: LocationAccuracy.high,
-        timeLimit: const Duration(seconds: 10),
-      );
-    } catch (e) {
-      throw Exception('Failed to get current location: $e');
+    final lastKnown = await Geolocator.getLastKnownPosition();
+    if (lastKnown != null && _isRecentEnough(lastKnown)) {
+      return lastKnown;
     }
+
+    const accuracyLevels = [
+      LocationAccuracy.medium,
+      LocationAccuracy.low,
+    ];
+
+    Object? lastError;
+    for (final accuracy in accuracyLevels) {
+      try {
+        return await Geolocator.getCurrentPosition(
+          locationSettings: LocationSettings(
+            accuracy: accuracy,
+            timeLimit: const Duration(seconds: 25),
+          ),
+        );
+      } catch (e) {
+        lastError = e;
+      }
+    }
+
+    if (lastKnown != null) {
+      return lastKnown;
+    }
+
+    throw Exception(
+      'Failed to get current location: ${lastError ?? 'Unknown error'}',
+    );
+  }
+
+  static bool _isRecentEnough(Position position) {
+    final age = DateTime.now().difference(position.timestamp);
+    return age <= _freshPositionMaxAge;
   }
 
   static Future<bool> isLocationServiceEnabled() async {
-    return await Geolocator.isLocationServiceEnabled();
+    return Geolocator.isLocationServiceEnabled();
   }
 
   static Future<LocationPermission> checkPermission() async {
-    return await Geolocator.checkPermission();
+    return Geolocator.checkPermission();
   }
 
   static Future<void> openAppSettings() async {
@@ -45,5 +81,3 @@ class LocationService {
     await Geolocator.openLocationSettings();
   }
 }
-
-

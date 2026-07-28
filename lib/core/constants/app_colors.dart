@@ -43,6 +43,9 @@ class AppColors {
   static const Color warning = Color(0xFFC9A227);
   static const Color info    = Color(0xFF4A90D9);
 
+  // ── Notifications (distinct from primary button teal) ────────────────────────
+  static const Color notification = Color(0xFF37474F);
+
   // ── Shadows ──────────────────────────────────────────────────────────────────
   static List<BoxShadow> get cardShadow => [
     BoxShadow(

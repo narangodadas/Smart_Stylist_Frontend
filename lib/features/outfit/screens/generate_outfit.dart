@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/widgets/custom_button.dart';
+import '../../../core/widgets/app_snackbar.dart';
 import '../../../core/services/local_auth_service.dart';
 import '../../my_cupboard/services/cupboard_service.dart';
 import '../../my_cupboard/models/clothing_item.dart';
@@ -15,7 +16,14 @@ import 'widgets/outfit_card.dart';
 import 'widgets/loading_animation.dart';
 
 class GenerateOutfitScreen extends StatefulWidget {
-  const GenerateOutfitScreen({super.key});
+  final bool showBackButton;
+  final int refreshToken;
+
+  const GenerateOutfitScreen({
+    super.key,
+    this.showBackButton = true,
+    this.refreshToken = 0,
+  });
 
   @override
   State<GenerateOutfitScreen> createState() => _GenerateOutfitScreenState();
@@ -72,6 +80,14 @@ class _GenerateOutfitScreenState extends State<GenerateOutfitScreen>
     descriptionController.dispose();
     _fadeController.dispose();
     super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(GenerateOutfitScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.refreshToken != oldWidget.refreshToken) {
+      _loadUserData();
+    }
   }
 
   Future<void> _loadUserData() async {
@@ -173,15 +189,7 @@ class _GenerateOutfitScreenState extends State<GenerateOutfitScreen>
   }
 
   void _showSnack(String msg, {bool isError = false}) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).clearSnackBars();
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(msg),
-      backgroundColor: isError ? AppColors.error : AppColors.primary,
-      behavior: SnackBarBehavior.floating,
-      margin: const EdgeInsets.all(12),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-    ));
+    AppSnackbar.show(context, msg, isError: isError);
   }
 
   /// Tries multiple launch strategies in order of preference.
@@ -370,7 +378,8 @@ class _GenerateOutfitScreenState extends State<GenerateOutfitScreen>
       appBar: AppBar(
         backgroundColor: isDark ? AppColors.darkBackground : AppColors.background,
         elevation: 0,
-        leading: IconButton(
+        leading: widget.showBackButton
+            ? IconButton(
           icon: Container(
             width: 36, height: 36,
             decoration: BoxDecoration(
@@ -383,7 +392,8 @@ class _GenerateOutfitScreenState extends State<GenerateOutfitScreen>
           ),
           onPressed: () => Navigator.pop(context),
           style: IconButton.styleFrom(padding: EdgeInsets.zero),
-        ),
+        )
+            : null,
         title: Text(
           'Generate Outfit',
           style: TextStyle(
@@ -595,7 +605,7 @@ class _GenerateOutfitScreenState extends State<GenerateOutfitScreen>
               ),
             ),
 
-            const SizedBox(height: 40),
+            SizedBox(height: widget.showBackButton ? 40 : 120),
           ],
         ),
       ),
