@@ -1,9 +1,10 @@
+// lib/features/profile/services/gemini_service.dart  (adjust path to match your project)
 import 'dart:io';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
-import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:path/path.dart' as path;
 import 'package:flutter/foundation.dart';
+import '../../../core/services/gemini_key_manager.dart';
 
 class GeminiService {
   // Using the same working models as your outfit service
@@ -20,44 +21,13 @@ class GeminiService {
   static String? _workingEndpoint;
   static String? _workingModelName;
 
-  String? _apiKey;
-  bool _isInitialized = false;
-
-  GeminiService() {
-    _initApiKey();
-  }
-
-  Future<void> _initApiKey() async {
-    try {
-      // Check if dotenv is already loaded
-      if (dotenv.isEveryDefined(['GEMINI_API_KEY'])) {
-        _apiKey = dotenv.env['GEMINI_API_KEY'];
-        _isInitialized = true;
-        debugPrint('GeminiService (Profile): API key loaded from existing dotenv');
-        return;
-      }
-
-      // Try to load if not already loaded
-      await dotenv.load(fileName: 'assets/.env');
-      _apiKey = dotenv.env['GEMINI_API_KEY'];
-      _isInitialized = true;
-      debugPrint('GeminiService (Profile): API key loaded successfully');
-    } catch (e) {
-      debugPrint('GeminiService (Profile): Error loading API key - $e');
-      _apiKey = null;
-      _isInitialized = true;
-    }
-  }
+  final GeminiKeyManager _keyManager = GeminiKeyManager();
 
   Future<String?> detectSkinColor(File imageFile) async {
     try {
-      // Ensure API key is loaded
-      if (!_isInitialized) {
-        await _initApiKey();
-      }
-
-      if (_apiKey == null || _apiKey!.isEmpty) {
-        debugPrint('GeminiService (Profile): API key not found');
+      final keys = await _keyManager.getKeys();
+      if (keys.isEmpty) {
+        debugPrint('GeminiService (Profile): No API keys found in .env');
         return null;
       }
 
@@ -75,7 +45,7 @@ class GeminiService {
       final fileExtension = path.extension(imageFile.path).replaceAll('.', '');
       final mimeType = _getMimeType(fileExtension);
 
-      debugPrint('GeminiService (Profile): Analyzing image for skin color...');
+      debugPrint('GeminiService (Profile): Analyzing image for skin color with ${keys.length} key(s) available...');
 
       // Prepare the prompt for skin color detection
       final prompt = '''
@@ -98,9 +68,9 @@ Do not include any additional text or explanation.
         try {
           debugPrint('📤 Trying profile endpoint: $endpoint');
 
-          final result = await _tryEndpoint(
+          final result = await _tryEndpointWithKeyRotation(
             endpoint: endpoint,
-            apiKey: _apiKey!,
+            keys: keys,
             prompt: prompt,
             base64Image: base64Image,
             mimeType: mimeType,
@@ -149,9 +119,12 @@ Do not include any additional text or explanation.
     }
   }
 
-  Future<String?> _tryEndpoint({
+  /// Tries a single endpoint, rotating through every available API key.
+  /// Same rotation strategy as the outfit GeminiService — starts from the
+  /// last key that worked, skips to the next key on 429/403/network errors.
+  Future<String?> _tryEndpointWithKeyRotation({
     required String endpoint,
-    required String apiKey,
+    required List<String> keys,
     required String prompt,
     required String base64Image,
     required String mimeType,
@@ -178,45 +151,67 @@ Do not include any additional text or explanation.
       }
     };
 
-    try {
-      final response = await http
-          .post(
-        Uri.parse('$endpoint?key=$apiKey'),
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode(requestBody),
-      )
-          .timeout(_timeout);
+    final startIndex = _keyManager.lastGoodIndex;
 
-      if (response.statusCode != 200) {
+    for (int offset = 0; offset < keys.length; offset++) {
+      final keyIndex = (startIndex + offset) % keys.length;
+      final apiKey = keys[keyIndex];
+      final maskedKey = _keyManager.maskKey(apiKey);
+
+      try {
+        final response = await http
+            .post(
+          Uri.parse('$endpoint?key=$apiKey'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode(requestBody),
+        )
+            .timeout(_timeout);
+
+        if (response.statusCode == 200) {
+          final jsonResponse = jsonDecode(response.body);
+          String? responseText;
+          try {
+            responseText = jsonResponse['candidates']?[0]?['content']?['parts']?[0]?['text'];
+          } catch (e) {
+            debugPrint('❌ Profile endpoint: Failed to parse response: $e');
+            return null;
+          }
+
+          if (responseText == null || responseText.isEmpty) {
+            debugPrint('❌ Profile endpoint: No text in response (key $maskedKey)');
+            continue;
+          }
+
+          _keyManager.reportSuccess(keyIndex);
+          debugPrint('✅ Profile: key $maskedKey worked');
+          return responseText.trim();
+        }
+
+        if (response.statusCode == 429) {
+          debugPrint('   🔁 Profile: key $maskedKey rate limited (429), trying next key...');
+          continue;
+        }
+
+        if (response.statusCode == 403) {
+          debugPrint('   🔁 Profile: key $maskedKey quota/permission denied (403), trying next key...');
+          continue;
+        }
+
         if (response.statusCode == 404) {
           debugPrint('   Profile endpoint: Model not found (404)');
-        } else if (response.statusCode == 429) {
-          debugPrint('   Profile endpoint: Rate limited (429)');
-        } else {
-          debugPrint('   Profile endpoint: Error ${response.statusCode}');
+          return null; // not key related, let outer loop try next model
         }
-        return null;
-      }
 
-      final jsonResponse = jsonDecode(response.body);
-      String? responseText;
-      try {
-        responseText = jsonResponse['candidates']?[0]?['content']?['parts']?[0]?['text'];
+        debugPrint('   Profile: key $maskedKey error ${response.statusCode}, trying next key...');
+        continue;
       } catch (e) {
-        debugPrint('❌ Profile endpoint: Failed to parse response: $e');
-        return null;
+        debugPrint('   ⚠️ Profile: key $maskedKey network error: $e, trying next key...');
+        continue;
       }
-
-      if (responseText == null || responseText.isEmpty) {
-        debugPrint('❌ Profile endpoint: No text in response');
-        return null;
-      }
-
-      return responseText.trim();
-    } catch (e) {
-      debugPrint('❌ Profile endpoint: Network error: $e');
-      return null;
     }
+
+    debugPrint('❌ Profile: all ${keys.length} key(s) failed for this endpoint');
+    return null;
   }
 
   String _getMimeType(String extension) {

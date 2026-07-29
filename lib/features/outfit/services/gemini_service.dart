@@ -2,7 +2,7 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:flutter/foundation.dart';
-import '../../../core/services/api_key_service.dart';
+import '../../../core/services/gemini_key_manager.dart';
 import '../../my_cupboard/models/clothing_item.dart';
 import '../models/outfit_recommendation.dart';
 import '../models/outfit_item.dart';
@@ -20,6 +20,8 @@ class GeminiService extends BaseAIService {
   static const Duration _timeout = Duration(seconds: 60);
   static String? _workingEndpoint;
   static String? _workingModelName;
+
+  final GeminiKeyManager _keyManager = GeminiKeyManager();
 
   // ─── Category detection ───────────────────────────────────────────────────
 
@@ -56,7 +58,6 @@ class GeminiService extends BaseAIService {
   }
 
   // ─── Pre-filter items by occasion rules before sending to Gemini ─────────
-  // This ensures forbidden items are never even listed in the prompt.
 
   List<ClothingItem> _filterByOccasion(
       List<ClothingItem> items, String occasion) {
@@ -89,9 +90,9 @@ class GeminiService extends BaseAIService {
     String? userGender,
   }) async {
     try {
-      final apiKey = await ApiKeyService().getGeminiKey();
-      if (apiKey == null) {
-        debugPrint('❌ Gemini API key not found');
+      final keys = await _keyManager.getKeys();
+      if (keys.isEmpty) {
+        debugPrint('❌ Gemini: No API keys configured in .env');
         return null;
       }
 
@@ -122,15 +123,15 @@ class GeminiService extends BaseAIService {
       'https://generativelanguage.googleapis.com/${c['version']}/models/${c['model']}:generateContent')
           .toList();
 
-      debugPrint('🔍 Trying Gemini models...');
+      debugPrint('🔍 Trying Gemini models with ${keys.length} key(s) available...');
 
       for (final endpoint in candidatesToTry) {
         try {
-          debugPrint('📤 Trying: $endpoint');
+          debugPrint('📤 Trying endpoint: $endpoint');
 
-          recommendation = await _tryEndpoint(
+          recommendation = await _tryEndpointWithKeyRotation(
             endpoint: endpoint,
-            apiKey: apiKey,
+            keys: keys,
             prompt: prompt,
             itemsMap: itemsMap,
             source: 'Gemini',
@@ -147,7 +148,7 @@ class GeminiService extends BaseAIService {
             break;
           }
         } catch (e) {
-          debugPrint('⚠️ Failed: $e');
+          debugPrint('⚠️ Endpoint failed: $e');
           continue;
         }
       }
@@ -159,9 +160,17 @@ class GeminiService extends BaseAIService {
     }
   }
 
-  Future<OutfitRecommendation?> _tryEndpoint({
+  /// Tries a single endpoint, rotating through every available API key.
+  /// Rotation starts from the last key that worked, so we spread load
+  /// across the pool instead of always hitting key #1 first.
+  ///
+  /// - 429 (rate limited) or 403 (quota/permission) → move to next key.
+  /// - Any other failure (network error, 5xx, timeout) → also try next key,
+  ///   since it could still be key-specific (e.g. a suspended key).
+  /// - 200 → parse and return immediately.
+  Future<OutfitRecommendation?> _tryEndpointWithKeyRotation({
     required String endpoint,
-    required String apiKey,
+    required List<String> keys,
     required String prompt,
     required Map<String, ClothingItem> itemsMap,
     required String source,
@@ -184,52 +193,77 @@ class GeminiService extends BaseAIService {
       }
     };
 
-    try {
-      final response = await http
-          .post(
-        Uri.parse('$endpoint?key=$apiKey'),
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode(requestBody),
-      )
-          .timeout(_timeout);
+    final startIndex = _keyManager.lastGoodIndex;
 
-      if (response.statusCode != 200) {
-        if (response.statusCode == 404) {
-          debugPrint('   Model not found (404)');
-        } else if (response.statusCode == 429) {
-          debugPrint('   Rate limited (429)');
-        } else {
-          debugPrint('   Error ${response.statusCode}');
-        }
-        return null;
-      }
+    for (int offset = 0; offset < keys.length; offset++) {
+      final keyIndex = (startIndex + offset) % keys.length;
+      final apiKey = keys[keyIndex];
+      final maskedKey = _keyManager.maskKey(apiKey);
 
-      final jsonResponse = jsonDecode(response.body);
-      String? responseText;
       try {
-        responseText = jsonResponse['candidates']?[0]?['content']?['parts']
-        ?[0]?['text'];
+        final response = await http
+            .post(
+          Uri.parse('$endpoint?key=$apiKey'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode(requestBody),
+        )
+            .timeout(_timeout);
+
+        if (response.statusCode == 200) {
+          final jsonResponse = jsonDecode(response.body);
+          String? responseText;
+          try {
+            responseText = jsonResponse['candidates']?[0]?['content']
+            ?['parts']?[0]?['text'];
+          } catch (e) {
+            debugPrint('❌ Failed to parse response: $e');
+            return null;
+          }
+
+          if (responseText == null || responseText.isEmpty) {
+            debugPrint('❌ No text in response (key $maskedKey)');
+            continue; // try next key just in case
+          }
+
+          _keyManager.reportSuccess(keyIndex);
+          debugPrint('✅ Key $maskedKey worked');
+
+          return parseResponse(
+            responseText,
+            source,
+            itemsMap,
+            variationHint: variationHint,
+            userGender: userGender,
+          );
+        }
+
+        if (response.statusCode == 429) {
+          debugPrint('   🔁 Key $maskedKey rate limited (429), trying next key...');
+          continue;
+        }
+
+        if (response.statusCode == 403) {
+          debugPrint('   🔁 Key $maskedKey quota/permission denied (403), trying next key...');
+          continue;
+        }
+
+        if (response.statusCode == 404) {
+          // Model/endpoint not found — not key-related, no point rotating
+          // keys for this endpoint. Let the outer loop try the next model.
+          debugPrint('   Model not found (404) on this endpoint');
+          return null;
+        }
+
+        debugPrint('   Key $maskedKey error ${response.statusCode}, trying next key...');
+        continue;
       } catch (e) {
-        debugPrint('❌ Failed to parse response: $e');
-        return null;
+        debugPrint('   ⚠️ Key $maskedKey network error: $e, trying next key...');
+        continue;
       }
-
-      if (responseText == null || responseText.isEmpty) {
-        debugPrint('❌ No text in response');
-        return null;
-      }
-
-      return parseResponse(
-        responseText,
-        source,
-        itemsMap,
-        variationHint: variationHint,
-        userGender: userGender,
-      );
-    } catch (e) {
-      debugPrint('❌ Network error: $e');
-      return null;
     }
+
+    debugPrint('❌ All ${keys.length} key(s) failed for this endpoint');
+    return null;
   }
 
   // ─── Prompt builder ───────────────────────────────────────────────────────
